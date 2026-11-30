@@ -105,4 +105,9 @@ export async function terminateOcrWorker(): Promise<void> {
       // ignore terminate errors
     }
   }
+  try {
+    (globalThis as { gc?: () => void }).gc?.();
+  } catch {
+    // ignore if --expose-gc is not set
+  }
 }

@@ -114,7 +114,25 @@ async function renderHtmlToPdf(html: string): Promise<Buffer> {
   });
 }
 
+function buildPdfDocumentTitle(item: ClipboardItem): string {
+  const dateStr = new Date(item.updatedAt || Date.now()).toISOString().slice(0, 10);
+  let label: string = item.category || 'Clipboard';
+  if (item.isSnippet && item.snippetTitle) {
+    label = item.snippetTitle;
+  } else if (item.type === 'image') {
+    label = 'Image';
+  } else if (item.type === 'color' && item.colorHex) {
+    label = item.colorHex;
+  } else if (item.type === 'code' && item.languageHint) {
+    label = item.languageHint;
+  } else if (item.type === 'text') {
+    label = 'Text';
+  }
+  return escapeHtml(`Velt Export — ${label} (${dateStr})`);
+}
+
 function buildImagePdfHtml(pngDataUrl: string, item: ClipboardItem): string {
+  const docTitle = buildPdfDocumentTitle(item);
   const caption = escapeHtml(
     `${item.imageWidth ?? ''}×${item.imageHeight ?? ''} px · ${item.sourceApp}`.replace(/^×\s*px\s*·\s*/, '')
   );
@@ -122,6 +140,7 @@ function buildImagePdfHtml(pngDataUrl: string, item: ClipboardItem): string {
 <html>
   <head>
     <meta charset="UTF-8" />
+    <title>${docTitle}</title>
     <style>
       * { box-sizing: border-box; margin: 0; padding: 0; }
       body {
@@ -156,6 +175,7 @@ function buildImagePdfHtml(pngDataUrl: string, item: ClipboardItem): string {
 
 function buildTextPdfHtml(item: ClipboardItem, text: string): string {
   const rtl = item.type !== 'code' && hasArabicScript(text);
+  const docTitle = buildPdfDocumentTitle(item);
   const title = escapeHtml(
     item.isSnippet && item.snippetTitle
       ? item.snippetTitle
@@ -178,6 +198,7 @@ function buildTextPdfHtml(item: ClipboardItem, text: string): string {
 <html dir="${rtl ? 'rtl' : 'ltr'}">
   <head>
     <meta charset="UTF-8" />
+    <title>${docTitle}</title>
     <style>
       * { box-sizing: border-box; }
       body {

@@ -83,11 +83,12 @@ function ItemBadge({ item }: { item: ClipboardItem }) {
   if (item.type === 'image' && item.assetFile) {
     return (
       <img
-        src={window.velt.getAssetUrl(item.assetFile)}
+        src={window.velt.getAssetThumbUrl(item.assetFile)}
         alt=""
         width={28}
         height={28}
         loading="lazy"
+        decoding="async"
         className="h-7 w-7 shrink-0 rounded-md border border-[#E4E6EB] object-cover dark:border-[#2A2A2E]"
       />
     );
@@ -168,7 +169,7 @@ export const ClipboardRow = React.memo(function ClipboardRow({
         e.preventDefault();
         onStartDrag(item.id);
       }}
-      className={`clipboard-row velt-motion group relative flex w-full items-center gap-1.5 rounded-lg px-2 py-2 ${
+      className={`clipboard-row velt-motion group relative flex h-[52px] w-full items-center gap-1.5 rounded-lg px-2 ${
         checked
           ? 'bg-[#4F6CC7]/[0.16] ring-1 ring-[#4F6CC7]/45'
           : selected

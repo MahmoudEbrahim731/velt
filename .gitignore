@@ -11,5 +11,6 @@ release/
 .electron-err*
 .electron-out*
 *.tmp
+*.mp4
 .DS_Store
 Thumbs.db

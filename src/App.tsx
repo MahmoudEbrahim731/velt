@@ -43,7 +43,10 @@ import { ShortcutsModal } from './components/ShortcutsModal';
 import { SnippetModal } from './components/SnippetModal';
 import { Tooltip } from './components/Tooltip';
 
-const INITIAL_BATCH_SIZE = 40;
+const ROW_HEIGHT = 52;
+const ROW_GAP = 4;
+const ROW_PITCH = ROW_HEIGHT + ROW_GAP;
+const VIRTUAL_OVERSCAN = 6;
 
 const DEFAULT_SETTINGS: VeltSettings = {
   theme: 'dark',
@@ -122,7 +125,12 @@ export default function App() {
   const [newCollectionName, setNewCollectionName] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
   const deferredQuery = useDeferredValue(searchQuery);
-  const [visibleLimit, setVisibleLimit] = useState(INITIAL_BATCH_SIZE);
+  const searchQueryRefValue = deferredQuery;
+  const [searchResults, setSearchResults] = useState<ClipboardItem[] | null>(null);
+  const [selectedDetail, setSelectedDetail] = useState<ClipboardItem | null>(null);
+  const [isWindowVisible, setIsWindowVisible] = useState(true);
+  const [listScrollTop, setListScrollTop] = useState(0);
+  const [listViewportHeight, setListViewportHeight] = useState(420);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [checkedIds, setCheckedIds] = useState<string[]>([]);
   const [mergeSeparator, setMergeSeparator] = useState('\n');
@@ -172,9 +180,10 @@ export default function App() {
   }, [settings.theme]);
 
   useEffect(() => {
+    if (!isWindowVisible) return;
     const timer = setInterval(() => setNowMs(Date.now()), 30000);
     return () => clearInterval(timer);
-  }, []);
+  }, [isWindowVisible]);
 
   const showStatusToast = useCallback(
     (
@@ -245,9 +254,14 @@ export default function App() {
       showStatusToast(incoming.message, incoming.tone);
     });
     const unsubWindowShown = window.velt.onWindowShown(() => {
+      setIsWindowVisible(true);
       setNowMs(Date.now());
-      setVisibleLimit(INITIAL_BATCH_SIZE);
       searchInputRef.current?.focus();
+    });
+    const unsubWindowHidden = window.velt.onWindowHidden(() => {
+      setIsWindowVisible(false);
+      setCloseActionsSignal((prev) => prev + 1);
+      setCloseSaveAsSignal((prev) => prev + 1);
     });
     const unsubUpdate = window.velt.onUpdateStatus((nextUpdate) => {
       setUpdateState(nextUpdate);
@@ -262,6 +276,7 @@ export default function App() {
       unsubOpenShortcuts();
       unsubToast();
       unsubWindowShown();
+      unsubWindowHidden();
       unsubUpdate();
       if (undoTimerRef.current) clearTimeout(undoTimerRef.current);
       if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
@@ -270,8 +285,38 @@ export default function App() {
   }, [showStatusToast]);
 
   useEffect(() => {
-    setVisibleLimit(INITIAL_BATCH_SIZE);
+    const q = searchQueryRefValue.trim();
+    if (!q) {
+      setSearchResults(null);
+      return;
+    }
+    let cancelled = false;
+    void window.velt.getHistory(q).then((matched) => {
+      if (!cancelled) {
+        setSearchResults(matched);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [searchQueryRefValue, items]);
+
+  useEffect(() => {
+    setListScrollTop(0);
+    if (listContainerRef.current) {
+      listContainerRef.current.scrollTop = 0;
+    }
   }, [activeCategory, activeCollectionId, deferredQuery]);
+
+  useEffect(() => {
+    const el = listContainerRef.current;
+    if (!el) return;
+    const updateSize = () => setListViewportHeight(el.clientHeight || 420);
+    updateSize();
+    const ro = new ResizeObserver(updateSize);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
 
   useEffect(() => {
     if (activeCategory !== 'Pinned' && activeCategory !== 'Snippets') {
@@ -307,8 +352,8 @@ export default function App() {
   }, [items]);
 
   const filteredItems = useMemo(() => {
-    const q = deferredQuery.trim().toLowerCase();
-    const matched = items.filter((item) => {
+    const sourceItems = searchResults ?? items;
+    const matched = sourceItems.filter((item) => {
       if (activeCategory === 'Pinned' && !item.pinned) return false;
       if (activeCategory !== 'All' && activeCategory !== 'Pinned' && item.category !== activeCategory) {
         return false;
@@ -320,19 +365,7 @@ export default function App() {
       ) {
         return false;
       }
-      if (!q) return true;
-      if (item.snippetTitle && item.snippetTitle.toLowerCase().includes(q)) return true;
-      if (item.previewText.toLowerCase().includes(q)) return true;
-      if (item.sourceApp.toLowerCase().includes(q)) return true;
-      if (item.sourceExe.toLowerCase().includes(q)) return true;
-      if (item.collectionId) {
-        const col = collectionsById.get(item.collectionId);
-        if (col && col.name.toLowerCase().includes(q)) return true;
-      }
-      if (item.text && item.text.toLowerCase().includes(q)) return true;
-      if (item.ocrText && item.ocrText.toLowerCase().includes(q)) return true;
-      if (item.files && item.files.some((f) => f.path.toLowerCase().includes(q))) return true;
-      return false;
+      return true;
     });
 
     if (!settings.keepPinnedOnTop) return matched;
@@ -343,11 +376,16 @@ export default function App() {
       else unpinnedGroup.push(item);
     }
     return [...pinnedGroup, ...unpinnedGroup];
-  }, [items, activeCategory, activeCollectionId, deferredQuery, collectionsById, settings.keepPinnedOnTop]);
+  }, [items, searchResults, activeCategory, activeCollectionId, settings.keepPinnedOnTop]);
 
+  const startIdx = Math.max(0, Math.floor(listScrollTop / ROW_PITCH) - VIRTUAL_OVERSCAN);
+  const endIdx = Math.min(
+    filteredItems.length,
+    Math.ceil((listScrollTop + listViewportHeight) / ROW_PITCH) + VIRTUAL_OVERSCAN
+  );
   const visibleItems = useMemo(
-    () => filteredItems.slice(0, visibleLimit),
-    [filteredItems, visibleLimit]
+    () => filteredItems.slice(startIdx, endIdx),
+    [filteredItems, startIdx, endIdx]
   );
 
   useEffect(() => {
@@ -366,20 +404,50 @@ export default function App() {
   );
 
   useEffect(() => {
-    if (!selectedId || !listContainerRef.current) return;
-    const rowEl = listContainerRef.current.querySelector<HTMLElement>(
-      `[data-item-id="${CSS.escape(selectedId)}"]`
-    );
-    rowEl?.scrollIntoView({ block: 'nearest' });
-  }, [selectedId]);
+    if (!selectedItem) {
+      setSelectedDetail(null);
+      return;
+    }
+    if (!selectedItem.hasFullText && !selectedItem.hasFullOcrText) {
+      setSelectedDetail(selectedItem);
+      return;
+    }
+    let cancelled = false;
+    void window.velt.getItemDetail(selectedItem.id).then((detail) => {
+      if (!cancelled) {
+        setSelectedDetail(detail ?? selectedItem);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedItem]);
+
+  const previewItem =
+    selectedDetail && selectedItem && selectedDetail.id === selectedItem.id
+      ? selectedDetail
+      : selectedItem;
+
+  useEffect(() => {
+    const el = listContainerRef.current;
+    if (!selectedId || !el) return;
+    const idx = filteredItems.findIndex((item) => item.id === selectedId);
+    if (idx === -1) return;
+    const itemTop = idx * ROW_PITCH;
+    const itemBottom = itemTop + ROW_HEIGHT;
+    const padTop = 8;
+    if (itemTop < el.scrollTop) {
+      el.scrollTop = itemTop;
+    } else if (itemBottom + padTop > el.scrollTop + el.clientHeight) {
+      el.scrollTop = Math.max(0, itemBottom + padTop - el.clientHeight);
+    }
+  }, [selectedId, filteredItems]);
 
   const handleListScroll = useCallback(() => {
     const el = listContainerRef.current;
-    if (!el || visibleLimit >= filteredItems.length) return;
-    if (el.scrollHeight - el.scrollTop - el.clientHeight < 140) {
-      setVisibleLimit((prev) => Math.min(filteredItems.length, prev + INITIAL_BATCH_SIZE));
-    }
-  }, [visibleLimit, filteredItems.length]);
+    if (!el) return;
+    setListScrollTop(el.scrollTop);
+  }, []);
 
   const checkedSet = useMemo(() => new Set(checkedIds), [checkedIds]);
   const queueIndexById = useMemo(() => {
@@ -392,7 +460,7 @@ export default function App() {
     let count = 0;
     for (const id of checkedIds) {
       const found = items.find((i) => i.id === id);
-      if (found && typeof found.text === 'string') count += 1;
+      if (found && (typeof found.text === 'string' || found.hasFullText)) count += 1;
     }
     return count;
   }, [checkedIds, items]);
@@ -821,7 +889,7 @@ export default function App() {
       }
 
       if (isCtrlOrCmd && e.key.toLowerCase() === 'e') {
-        if (selectedItem && typeof selectedItem.text === 'string') {
+        if (previewItem && typeof previewItem.text === 'string') {
           e.preventDefault();
           setEditRequested(true);
         }
@@ -829,10 +897,10 @@ export default function App() {
       }
 
       if (isCtrlOrCmd && e.key.toLowerCase() === 'l') {
-        if (selectedItem && typeof selectedItem.text === 'string') {
+        if (previewItem && typeof previewItem.text === 'string') {
           e.preventDefault();
-          const { converted, appliedDirection } = convertArEnLayout(selectedItem.text, 'auto');
-          void handleUpdateItemText(selectedItem.id, converted);
+          const { converted, appliedDirection } = convertArEnLayout(previewItem.text, 'auto');
+          void handleUpdateItemText(previewItem.id, converted);
           void handleCopyRawText(converted, false);
           showStatusToast(
             appliedDirection === 'en-to-ar'
@@ -845,9 +913,9 @@ export default function App() {
       }
 
       if (isCtrlOrCmd && e.key.toLowerCase() === 'o') {
-        if (selectedItem?.type === 'link' && selectedItem.text) {
+        if (previewItem?.type === 'link' && previewItem.text) {
           e.preventDefault();
-          void handleOpenUrl(selectedItem.text.trim());
+          void handleOpenUrl(previewItem.text.trim());
         }
         return;
       }
@@ -879,11 +947,7 @@ export default function App() {
           curIdx === -1
             ? 0
             : (curIdx + delta + filteredItems.length) % filteredItems.length;
-        const nextId = filteredItems[nextIdx].id;
-        if (nextIdx >= visibleLimit) {
-          setVisibleLimit(nextIdx + INITIAL_BATCH_SIZE);
-        }
-        setSelectedId(nextId);
+        setSelectedId(filteredItems[nextIdx].id);
         return;
       }
 
@@ -926,9 +990,9 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
     filteredItems,
-    visibleLimit,
     selectedId,
     selectedItem,
+    previewItem,
     searchQuery,
     checkedIds.length,
     shortcutsOpen,
@@ -1428,40 +1492,51 @@ export default function App() {
                 </div>
               </div>
             ) : (
-              visibleItems.map((item, idx) => {
-                const qLower = deferredQuery.trim().toLowerCase();
-                const ocrMatched = Boolean(
-                  qLower &&
-                    item.ocrText &&
-                    item.ocrText.toLowerCase().includes(qLower) &&
-                    !item.previewText.toLowerCase().includes(qLower)
-                );
-                return (
-                  <ClipboardRow
-                    key={item.id}
-                    item={item}
-                    selected={item.id === selectedId}
-                    checked={checkedSet.has(item.id)}
-                    multiSelectActive={checkedIds.length > 0}
-                    quickIndex={idx < 9 ? idx + 1 : undefined}
-                    queuePosition={queueIndexById.get(item.id)}
-                    collection={item.collectionId ? collectionsById.get(item.collectionId) : undefined}
-                    ocrMatched={ocrMatched}
-                    searchQuery={deferredQuery}
-                    nowMs={nowMs}
-                    onSelect={handleRowSelect}
-                    onToggleCheck={handleToggleCheck}
-                    onTogglePin={(id) => void handleTogglePin(id)}
-                    onDoubleClick={(id) =>
-                      void (settings.alwaysPastePlainText
-                        ? handlePastePlainText(id)
-                        : handlePasteItem(id))
-                    }
-                    onDelete={(id) => void handleDeleteItem(id)}
-                    onStartDrag={(id) => window.velt.startDrag(id)}
-                  />
-                );
-              })
+              <div
+                className="relative w-full"
+                style={{ height: Math.max(0, filteredItems.length * ROW_PITCH - ROW_GAP) }}
+              >
+                <div
+                  className="absolute left-0 right-0 top-0 space-y-1"
+                  style={{ transform: `translateY(${startIdx * ROW_PITCH}px)` }}
+                >
+                  {visibleItems.map((item, offset) => {
+                    const idx = startIdx + offset;
+                    const qLower = deferredQuery.trim().toLowerCase();
+                    const ocrMatched = Boolean(
+                      qLower &&
+                        (item.hasFullOcrText ||
+                          (item.ocrText && item.ocrText.toLowerCase().includes(qLower))) &&
+                        !item.previewText.toLowerCase().includes(qLower)
+                    );
+                    return (
+                      <ClipboardRow
+                        key={item.id}
+                        item={item}
+                        selected={item.id === selectedId}
+                        checked={checkedSet.has(item.id)}
+                        multiSelectActive={checkedIds.length > 0}
+                        quickIndex={idx < 9 ? idx + 1 : undefined}
+                        queuePosition={queueIndexById.get(item.id)}
+                        collection={item.collectionId ? collectionsById.get(item.collectionId) : undefined}
+                        ocrMatched={ocrMatched}
+                        searchQuery={deferredQuery}
+                        nowMs={nowMs}
+                        onSelect={handleRowSelect}
+                        onToggleCheck={handleToggleCheck}
+                        onTogglePin={(id) => void handleTogglePin(id)}
+                        onDoubleClick={(id) =>
+                          void (settings.alwaysPastePlainText
+                            ? handlePastePlainText(id)
+                            : handlePasteItem(id))
+                        }
+                        onDelete={(id) => void handleDeleteItem(id)}
+                        onStartDrag={(id) => window.velt.startDrag(id)}
+                      />
+                    );
+                  })}
+                </div>
+              </div>
             )}
           </div>
 
@@ -1523,9 +1598,9 @@ export default function App() {
         {/* Right Pane: 56% */}
         <section aria-label="Clipboard item preview" className="w-[56%] min-w-0">
           <PreviewPane
-            item={selectedItem}
+            item={previewItem}
             copiedId={copiedId}
-            isQueued={selectedItem ? queueIndexById.has(selectedItem.id) : false}
+            isQueued={previewItem ? queueIndexById.has(previewItem.id) : false}
             collections={settings.collections}
             nowMs={nowMs}
             editingRequested={editRequested}

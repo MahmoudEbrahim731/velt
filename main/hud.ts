@@ -6,10 +6,12 @@ export type HudTone = 'info' | 'success' | 'warning';
 const HUD_WIDTH = 300;
 const HUD_HEIGHT = 46;
 const HUD_DURATION_MS = 1500;
+const HUD_IDLE_DESTROY_MS = 15_000;
 
 export class MiniHudController {
   private win: BrowserWindow | null = null;
   private hideTimer: ReturnType<typeof setTimeout> | null = null;
+  private idleDestroyTimer: ReturnType<typeof setTimeout> | null = null;
   private preloadPath: string;
   private ready = false;
   private pendingMessage: { message: string; tone: HudTone } | null = null;
@@ -19,6 +21,10 @@ export class MiniHudController {
   }
 
   show(message: string, tone: HudTone = 'info'): void {
+    if (this.idleDestroyTimer) {
+      clearTimeout(this.idleDestroyTimer);
+      this.idleDestroyTimer = null;
+    }
     this.ensureWindow();
     if (!this.win || this.win.isDestroyed()) return;
 
@@ -41,6 +47,10 @@ export class MiniHudController {
       if (this.win && !this.win.isDestroyed()) {
         this.win.hide();
       }
+      this.idleDestroyTimer = setTimeout(() => {
+        this.idleDestroyTimer = null;
+        this.destroy();
+      }, HUD_IDLE_DESTROY_MS);
     }, HUD_DURATION_MS);
   }
 
@@ -48,6 +58,10 @@ export class MiniHudController {
     if (this.hideTimer) {
       clearTimeout(this.hideTimer);
       this.hideTimer = null;
+    }
+    if (this.idleDestroyTimer) {
+      clearTimeout(this.idleDestroyTimer);
+      this.idleDestroyTimer = null;
     }
     if (this.win && !this.win.isDestroyed()) {
       this.win.destroy();

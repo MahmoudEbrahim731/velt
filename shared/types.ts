@@ -58,6 +58,8 @@ export interface ClipboardItem {
   updatedAt: number;
   charCount?: number;
   lineCount?: number;
+  hasFullText?: boolean;
+  hasFullOcrText?: boolean;
 }
 
 export type ThemeMode = 'dark' | 'light';
@@ -201,7 +203,8 @@ export interface UpdateState {
 }
 
 export interface VeltAPI {
-  getHistory: () => Promise<ClipboardItem[]>;
+  getHistory: (query?: string) => Promise<ClipboardItem[]>;
+  getItemDetail: (id: string) => Promise<ClipboardItem | null>;
   getSettings: () => Promise<VeltSettings>;
   updateSettings: (partial: Partial<VeltSettings>) => Promise<VeltSettings>;
   getAppState: () => Promise<VeltAppState>;
@@ -241,6 +244,7 @@ export interface VeltAPI {
   openExternalUrl: (url: string) => Promise<boolean>;
   revealInExplorer: (targetPath: string) => Promise<boolean>;
   getAssetUrl: (assetFile: string) => string;
+  getAssetThumbUrl: (assetFile: string) => string;
   getUpdateState: () => Promise<UpdateState>;
   checkForUpdates: () => Promise<UpdateState>;
   downloadUpdate: () => Promise<{ ok: boolean; error?: string }>;
@@ -252,5 +256,6 @@ export interface VeltAPI {
   onOpenShortcuts: (cb: () => void) => () => void;
   onToast: (cb: (toast: ToastMessage) => void) => () => void;
   onWindowShown: (cb: () => void) => () => void;
+  onWindowHidden: (cb: () => void) => () => void;
   onUpdateStatus: (cb: (state: UpdateState) => void) => () => void;
 }

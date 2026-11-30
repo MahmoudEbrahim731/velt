@@ -1,4 +1,4 @@
-import { app } from 'electron';
+import { app, nativeImage } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
 import type {
@@ -50,6 +50,7 @@ export const DEFAULT_SETTINGS: VeltSettings = {
 export class VeltStorage {
   readonly userDataDir: string;
   readonly assetsDir: string;
+  readonly thumbsDir: string;
   readonly historyPath: string;
   readonly settingsPath: string;
 
@@ -60,6 +61,7 @@ export class VeltStorage {
   constructor() {
     this.userDataDir = app.getPath('userData');
     this.assetsDir = path.join(this.userDataDir, 'assets');
+    this.thumbsDir = path.join(this.assetsDir, 'thumbs');
     this.historyPath = path.join(this.userDataDir, 'history.json');
     this.settingsPath = path.join(this.userDataDir, 'settings.json');
   }
@@ -67,6 +69,7 @@ export class VeltStorage {
   ensureDirs(): void {
     fs.mkdirSync(this.userDataDir, { recursive: true });
     fs.mkdirSync(this.assetsDir, { recursive: true });
+    fs.mkdirSync(this.thumbsDir, { recursive: true });
   }
 
   loadSettings(): VeltSettings {
@@ -221,6 +224,7 @@ export class VeltStorage {
     if (!fs.existsSync(fullPath)) {
       await fs.promises.writeFile(fullPath, pngBuffer);
     }
+    void this.ensureThumbnail(safeName, pngBuffer);
     return safeName;
   }
 
@@ -235,6 +239,42 @@ export class VeltStorage {
     return resolved;
   }
 
+  getThumbPath(assetFile: string): string | null {
+    if (!/^[a-f0-9]+\.png$/i.test(assetFile)) {
+      return null;
+    }
+    const resolved = path.resolve(this.thumbsDir, assetFile);
+    if (!resolved.startsWith(path.resolve(this.thumbsDir))) {
+      return null;
+    }
+    return resolved;
+  }
+
+  async ensureThumbnail(assetFile: string, pngBuffer?: Buffer): Promise<string | null> {
+    const thumbPath = this.getThumbPath(assetFile);
+    const fullPath = this.getAssetPath(assetFile);
+    if (!thumbPath || !fullPath) return null;
+
+    if (fs.existsSync(thumbPath)) {
+      return thumbPath;
+    }
+    if (!pngBuffer && !fs.existsSync(fullPath)) {
+      return null;
+    }
+
+    try {
+      this.ensureDirs();
+      const img = pngBuffer ? nativeImage.createFromBuffer(pngBuffer) : nativeImage.createFromPath(fullPath);
+      if (img.isEmpty()) return fullPath;
+      const size = img.getSize();
+      const thumbImg = size.width > 160 ? img.resize({ width: 160 }) : img;
+      await fs.promises.writeFile(thumbPath, thumbImg.toPNG());
+      return thumbPath;
+    } catch {
+      return fs.existsSync(fullPath) ? fullPath : null;
+    }
+  }
+
   async deleteAssetIfUnreferenced(
     assetFile: string | undefined,
     activeItems: ClipboardItem[],
@@ -247,12 +287,14 @@ export class VeltStorage {
     if (stillUsed) return;
 
     const fullPath = this.getAssetPath(assetFile);
-    if (!fullPath) return;
-
-    try {
-      await fs.promises.unlink(fullPath);
-    } catch {
-      // ignore if already removed
+    const thumbPath = this.getThumbPath(assetFile);
+    for (const target of [fullPath, thumbPath]) {
+      if (!target) continue;
+      try {
+        await fs.promises.unlink(target);
+      } catch {
+        // ignore if already removed
+      }
     }
   }
 
@@ -261,7 +303,6 @@ export class VeltStorage {
     pendingUndoItems: ClipboardItem[]
   ): Promise<void> {
     try {
-      if (!fs.existsSync(this.assetsDir)) return;
       const referenced = new Set<string>();
       for (const item of activeItems) {
         if (item.assetFile) referenced.add(item.assetFile);
@@ -270,18 +311,22 @@ export class VeltStorage {
         if (item.assetFile) referenced.add(item.assetFile);
       }
 
-      const files = await fs.promises.readdir(this.assetsDir);
-      await Promise.all(
-        files.map(async (file) => {
-          if (!referenced.has(file)) {
-            try {
-              await fs.promises.unlink(path.join(this.assetsDir, file));
-            } catch {
-              // ignore individual unlink failures
+      for (const dir of [this.assetsDir, this.thumbsDir]) {
+        if (!fs.existsSync(dir)) continue;
+        const entries = await fs.promises.readdir(dir, { withFileTypes: true });
+        await Promise.all(
+          entries.map(async (entry) => {
+            if (!entry.isFile()) return;
+            if (!referenced.has(entry.name)) {
+              try {
+                await fs.promises.unlink(path.join(dir, entry.name));
+              } catch {
+                // ignore individual unlink failures
+              }
             }
-          }
-        })
-      );
+          })
+        );
+      }
     } catch {
       // ignore directory scan errors
     }

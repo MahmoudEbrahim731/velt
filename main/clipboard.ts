@@ -3,7 +3,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import { detectSensitiveContent } from '../shared/privacy';
 import { resolveSnippetPlaceholders } from '../shared/textIntelligence';
-import type { ClipboardItem, SnippetSaveInput } from '../shared/types';
+import type { ClipboardItem, CollectionTag, SnippetSaveInput } from '../shared/types';
 import { getActiveWindowInfo } from './activeWindow';
 import { buildCfHdrop, inspectFileEntries, parseCfHdrop } from './cfHdrop';
 import { classifyText } from './classifier';
@@ -11,6 +11,22 @@ import type { VeltStorage } from './storage';
 
 const SENSITIVE_TTL_MS = 5 * 60 * 1000;
 const AUTO_EXPIRE_CHECK_MS = 5 * 60 * 1000;
+const SUMMARY_TEXT_LIMIT = 280;
+
+export function toSummaryItem(item: ClipboardItem): ClipboardItem {
+  const needsTextTrim = typeof item.text === 'string' && item.text.length > SUMMARY_TEXT_LIMIT;
+  const needsOcrTrim = typeof item.ocrText === 'string' && item.ocrText.length > SUMMARY_TEXT_LIMIT;
+  if (!needsTextTrim && !needsOcrTrim) {
+    return item;
+  }
+  return {
+    ...item,
+    text: needsTextTrim ? undefined : item.text,
+    ocrText: needsOcrTrim ? undefined : item.ocrText,
+    hasFullText: needsTextTrim ? true : item.hasFullText,
+    hasFullOcrText: needsOcrTrim ? true : item.hasFullOcrText,
+  };
+}
 
 function sha256(input: string | Buffer): string {
   return crypto.createHash('sha256').update(input).digest('hex');
@@ -145,7 +161,7 @@ export class ClipboardManager {
     const changed = this.enforceCap();
     if (changed) {
       void this.storage.saveHistory(this.items);
-      this.onChange(this.getItems());
+      this.onChange(this.getSummaryItems());
     }
   }
 
@@ -156,6 +172,35 @@ export class ClipboardManager {
 
   getItems(): ClipboardItem[] {
     return this.items;
+  }
+
+  getSummaryItems(query?: string, collections?: CollectionTag[]): ClipboardItem[] {
+    const q = typeof query === 'string' ? query.trim().toLowerCase() : '';
+    if (!q) {
+      return this.items.map(toSummaryItem);
+    }
+    const collectionNames = new Map<string, string>();
+    if (collections) {
+      for (const c of collections) {
+        collectionNames.set(c.id, c.name.toLowerCase());
+      }
+    }
+    const matched: ClipboardItem[] = [];
+    for (const item of this.items) {
+      if (
+        (item.snippetTitle && item.snippetTitle.toLowerCase().includes(q)) ||
+        item.previewText.toLowerCase().includes(q) ||
+        item.sourceApp.toLowerCase().includes(q) ||
+        item.sourceExe.toLowerCase().includes(q) ||
+        (item.collectionId && collectionNames.get(item.collectionId)?.includes(q)) ||
+        (item.text && item.text.toLowerCase().includes(q)) ||
+        (item.ocrText && item.ocrText.toLowerCase().includes(q)) ||
+        (item.files && item.files.some((f) => f.path.toLowerCase().includes(q)))
+      ) {
+        matched.push(toSummaryItem(item));
+      }
+    }
+    return matched;
   }
 
   getItemById(id: string): ClipboardItem | undefined {
@@ -176,13 +221,14 @@ export class ClipboardManager {
     next[idx] = updated;
     this.items = next;
     void this.storage.saveHistory(this.items);
-    this.onChange(this.getItems());
-    return this.items;
+    const summaries = this.getSummaryItems();
+    this.onChange(summaries);
+    return summaries;
   }
 
   setItemOcrText(id: string, ocrText: string): ClipboardItem[] {
     const idx = this.items.findIndex((item) => item.id === id);
-    if (idx === -1) return this.items;
+    if (idx === -1) return this.getSummaryItems();
 
     const existing = this.items[idx];
     const updated: ClipboardItem = {
@@ -193,8 +239,9 @@ export class ClipboardManager {
     next[idx] = updated;
     this.items = next;
     void this.storage.saveHistory(this.items);
-    this.onChange(this.getItems());
-    return this.items;
+    const summaries = this.getSummaryItems();
+    this.onChange(summaries);
+    return summaries;
   }
 
   getCounts(): { totalItems: number; unpinnedCount: number; pinnedCount: number } {
@@ -310,7 +357,7 @@ export class ClipboardManager {
 
   togglePin(id: string): ClipboardItem[] {
     const idx = this.items.findIndex((item) => item.id === id);
-    if (idx === -1) return this.items;
+    if (idx === -1) return this.getSummaryItems();
 
     const target = this.items[idx];
     const updated: ClipboardItem = { ...target, pinned: !target.pinned };
@@ -319,13 +366,14 @@ export class ClipboardManager {
     this.items = next;
     this.enforceCap();
     void this.storage.saveHistory(this.items);
-    this.onChange(this.getItems());
-    return this.items;
+    const summaries = this.getSummaryItems();
+    this.onChange(summaries);
+    return summaries;
   }
 
   updateItemText(id: string, nextText: string): ClipboardItem[] {
     const idx = this.items.findIndex((item) => item.id === id);
-    if (idx === -1) return this.items;
+    if (idx === -1) return this.getSummaryItems();
 
     const existing = this.items[idx];
     const classified = classifyText(nextText);
@@ -355,8 +403,9 @@ export class ClipboardManager {
     next[idx] = updated;
     this.items = next;
     void this.storage.saveHistory(this.items);
-    this.onChange(this.getItems());
-    return this.items;
+    const summaries = this.getSummaryItems();
+    this.onChange(summaries);
+    return summaries;
   }
 
   saveSnippet(input: SnippetSaveInput): ClipboardItem[] {
@@ -392,8 +441,9 @@ export class ClipboardManager {
         next[idx] = updated;
         this.items = next;
         void this.storage.saveHistory(this.items);
-        this.onChange(this.getItems());
-        return this.items;
+        const summaries = this.getSummaryItems();
+        this.onChange(summaries);
+        return summaries;
       }
     }
 
@@ -419,8 +469,9 @@ export class ClipboardManager {
     this.items = [created, ...this.items];
     this.enforceCap();
     void this.storage.saveHistory(this.items);
-    this.onChange(this.getItems());
-    return this.items;
+    const summaries = this.getSummaryItems();
+    this.onChange(summaries);
+    return summaries;
   }
 
   mergeItems(ids: string[], separator: string): { items: ClipboardItem[]; mergedId?: string } {
@@ -432,7 +483,7 @@ export class ClipboardManager {
       }
     }
     if (selected.length < 2) {
-      return { items: this.items };
+      return { items: this.getSummaryItems() };
     }
 
     const mergedText = selected.map((item) => item.text!).join(separator);
@@ -468,8 +519,9 @@ export class ClipboardManager {
     this.items = [created, ...this.items];
     this.enforceCap();
     void this.storage.saveHistory(this.items);
-    this.onChange(this.getItems());
-    return { items: this.items, mergedId };
+    const summaries = this.getSummaryItems();
+    this.onChange(summaries);
+    return { items: summaries, mergedId };
   }
 
   exportPinnedAndSnippets(): ClipboardItem[] {
@@ -537,7 +589,7 @@ export class ClipboardManager {
 
   softDelete(id: string): ClipboardItem[] {
     const idx = this.items.findIndex((item) => item.id === id);
-    if (idx === -1) return this.items;
+    if (idx === -1) return this.getSummaryItems();
 
     const [removed] = this.items.splice(idx, 1);
     const existingPending = this.pendingDeletes.get(id);
@@ -551,13 +603,14 @@ export class ClipboardManager {
 
     this.pendingDeletes.set(id, { item: removed, timer });
     void this.storage.saveHistory(this.items);
-    this.onChange(this.getItems());
-    return this.items;
+    const summaries = this.getSummaryItems();
+    this.onChange(summaries);
+    return summaries;
   }
 
   restoreDeleted(id: string): ClipboardItem[] {
     const pending = this.pendingDeletes.get(id);
-    if (!pending) return this.items;
+    if (!pending) return this.getSummaryItems();
 
     clearTimeout(pending.timer);
     this.pendingDeletes.delete(id);
@@ -566,9 +619,11 @@ export class ClipboardManager {
       this.items = [pending.item, ...this.items].sort((a, b) => b.updatedAt - a.updatedAt);
       this.enforceCap();
       void this.storage.saveHistory(this.items);
-      this.onChange(this.getItems());
+      const summaries = this.getSummaryItems();
+      this.onChange(summaries);
+      return summaries;
     }
-    return this.items;
+    return this.getSummaryItems();
   }
 
   async commitDelete(id: string): Promise<void> {
@@ -586,13 +641,14 @@ export class ClipboardManager {
     const removed = this.items.filter((item) => !item.pinned && !item.isSnippet);
     this.items = this.items.filter((item) => item.pinned || item.isSnippet);
     void this.storage.saveHistory(this.items);
-    this.onChange(this.getItems());
+    const summaries = this.getSummaryItems();
+    this.onChange(summaries);
 
     const pendingItems = Array.from(this.pendingDeletes.values()).map((p) => p.item);
     for (const item of removed) {
       void this.storage.deleteAssetIfUnreferenced(item.assetFile, this.items, pendingItems);
     }
-    return this.items;
+    return summaries;
   }
 
   private purgeExpiredSensitiveItems(): void {
@@ -605,7 +661,7 @@ export class ClipboardManager {
     const expiredIds = new Set(expired.map((item) => item.id));
     this.items = this.items.filter((item) => !expiredIds.has(item.id));
     void this.storage.saveHistory(this.items);
-    this.onChange(this.getItems());
+    this.onChange(this.getSummaryItems());
   }
 
   purgeAutoExpiredItems(): void {
@@ -619,7 +675,7 @@ export class ClipboardManager {
     const expiredIds = new Set(expired.map((item) => item.id));
     this.items = this.items.filter((item) => !expiredIds.has(item.id));
     void this.storage.saveHistory(this.items);
-    this.onChange(this.getItems());
+    this.onChange(this.getSummaryItems());
 
     const pendingItems = Array.from(this.pendingDeletes.values()).map((p) => p.item);
     for (const item of expired) {
@@ -641,7 +697,7 @@ export class ClipboardManager {
     next.unshift(bumped);
     this.items = next;
     void this.storage.saveHistory(this.items);
-    this.onChange(this.getItems());
+    this.onChange(this.getSummaryItems());
   }
 
   private scheduleNextPoll(): void {
@@ -794,7 +850,7 @@ export class ClipboardManager {
 
     this.enforceCap();
     void this.storage.saveHistory(this.items);
-    this.onChange(this.getItems());
+    this.onChange(this.getSummaryItems());
     if (notifyCaptured && this.onCaptured) {
       this.onCaptured(resultItem);
     }

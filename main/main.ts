@@ -52,6 +52,9 @@ import { decodeQrFromFile, decodeQrFromPngBuffer } from './qr';
 import { DEFAULT_SHORTCUTS, VeltStorage } from './storage';
 import { VeltUpdater } from './updater';
 
+app.commandLine.appendSwitch('js-flags', '--max-old-space-size=256 --expose-gc');
+app.commandLine.appendSwitch('disk-cache-size', String(16 * 1024 * 1024));
+
 const gotSingleInstanceLock = app.requestSingleInstanceLock();
 if (!gotSingleInstanceLock) {
   app.quit();
@@ -81,6 +84,7 @@ let tray: Tray | null = null;
 let isQuitting = false;
 let nativeDialogOpen = false;
 let resizeSaveTimer: ReturnType<typeof setTimeout> | null = null;
+let idleTrimTimer: ReturnType<typeof setTimeout> | null = null;
 let storage: VeltStorage;
 let settings: VeltSettings;
 let clipboardManager: ClipboardManager;
@@ -179,6 +183,28 @@ function positionWindowOnActiveMonitor(win: BrowserWindow): void {
   const clampedY = Math.max(wa.y, Math.min(wa.y + wa.height - height, targetY));
 
   win.setPosition(clampedX, clampedY, false);
+}
+
+function cancelIdleTrim(): void {
+  if (idleTrimTimer) {
+    clearTimeout(idleTrimTimer);
+    idleTrimTimer = null;
+  }
+}
+
+function scheduleIdleTrim(): void {
+  cancelIdleTrim();
+  idleTrimTimer = setTimeout(() => {
+    idleTrimTimer = null;
+    if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.isVisible()) {
+      void mainWindow.webContents.session.clearCache();
+      try {
+        (globalThis as { gc?: () => void }).gc?.();
+      } catch {
+        // ignore if --expose-gc is not set
+      }
+    }
+  }, 10_000);
 }
 
 function showMainWindow(): void {
@@ -478,6 +504,17 @@ function createMainWindow(showWhenReady: boolean): void {
     }
   });
 
+  mainWindow.on('show', () => {
+    cancelIdleTrim();
+  });
+
+  mainWindow.on('hide', () => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('velt:window-hidden');
+    }
+    scheduleIdleTrim();
+  });
+
   mainWindow.on('close', (event) => {
     if (!isQuitting) {
       event.preventDefault();
@@ -658,7 +695,10 @@ function registerAssetProtocol(): void {
     try {
       const parsed = new URL(request.url);
       const rawName = decodeURIComponent(parsed.pathname.replace(/^\/+/, ''));
-      const fullPath = storage.getAssetPath(rawName);
+      const isThumb = parsed.searchParams.get('thumb') === '1';
+      const fullPath = isThumb
+        ? await storage.ensureThumbnail(rawName)
+        : storage.getAssetPath(rawName);
       if (!fullPath || !fs.existsSync(fullPath)) {
         return new Response('Not found', { status: 404 });
       }
@@ -667,7 +707,7 @@ function registerAssetProtocol(): void {
         status: 200,
         headers: {
           'Content-Type': 'image/png',
-          'Cache-Control': 'private, max-age=86400',
+          'Cache-Control': 'private, max-age=3600',
         },
       });
     } catch {
@@ -691,7 +731,14 @@ function sanitizeShortcuts(
 }
 
 function registerIpcHandlers(): void {
-  ipcMain.handle('clipboard:get-history', () => clipboardManager.getItems());
+  ipcMain.handle('clipboard:get-history', (_event, query?: string) =>
+    clipboardManager.getSummaryItems(query, settings.collections)
+  );
+
+  ipcMain.handle('clipboard:get-item-detail', (_event, id: string) => {
+    if (typeof id !== 'string') return null;
+    return clipboardManager.getItemById(id) ?? null;
+  });
 
   ipcMain.handle('settings:get', () => settings);
 
@@ -821,12 +868,12 @@ function registerIpcHandlers(): void {
   });
 
   ipcMain.handle('clipboard:toggle-pin', (_event, id: string) => {
-    if (typeof id !== 'string') return clipboardManager.getItems();
+    if (typeof id !== 'string') return clipboardManager.getSummaryItems();
     return clipboardManager.togglePin(id);
   });
 
   ipcMain.handle('collection:assign', (_event, id: string, collectionId: string | null) => {
-    if (typeof id !== 'string') return clipboardManager.getItems();
+    if (typeof id !== 'string') return clipboardManager.getSummaryItems();
     return clipboardManager.assignCollection(id, collectionId);
   });
 
@@ -888,18 +935,18 @@ function registerIpcHandlers(): void {
   });
 
   ipcMain.handle('clipboard:update-text', (_event, id: string, text: string) => {
-    if (typeof id !== 'string' || typeof text !== 'string') return clipboardManager.getItems();
+    if (typeof id !== 'string' || typeof text !== 'string') return clipboardManager.getSummaryItems();
     return clipboardManager.updateItemText(id, text);
   });
 
   ipcMain.handle('clipboard:save-snippet', (_event, input: SnippetSaveInput) => {
-    if (!input || typeof input.text !== 'string') return clipboardManager.getItems();
+    if (!input || typeof input.text !== 'string') return clipboardManager.getSummaryItems();
     return clipboardManager.saveSnippet(input);
   });
 
   ipcMain.handle('clipboard:merge-items', (_event, ids: string[], separator: string) => {
     if (!Array.isArray(ids) || typeof separator !== 'string') {
-      return { items: clipboardManager.getItems() };
+      return { items: clipboardManager.getSummaryItems() };
     }
     return clipboardManager.mergeItems(ids, separator);
   });
@@ -1309,7 +1356,7 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle('clipboard:soft-delete', (_event, id: string) => {
     if (typeof id !== 'string') {
-      return { items: clipboardManager.getItems(), undoGraceMs: UNDO_GRACE_MS };
+      return { items: clipboardManager.getSummaryItems(), undoGraceMs: UNDO_GRACE_MS };
     }
     const items = clipboardManager.softDelete(id);
     pasteQueueIds = pasteQueueIds.filter((qid) => qid !== id);
@@ -1318,7 +1365,7 @@ function registerIpcHandlers(): void {
   });
 
   ipcMain.handle('clipboard:restore-delete', (_event, id: string) => {
-    if (typeof id !== 'string') return clipboardManager.getItems();
+    if (typeof id !== 'string') return clipboardManager.getSummaryItems();
     return clipboardManager.restoreDeleted(id);
   });
 
@@ -1385,6 +1432,7 @@ function registerIpcHandlers(): void {
 
 function cleanupBeforeExit(): void {
   isQuitting = true;
+  cancelIdleTrim();
   globalShortcut.unregisterAll();
   clipboardManager?.stop();
   floatingController?.destroy();
@@ -1434,7 +1482,9 @@ if (gotSingleInstanceLock) {
     });
 
     floatingController = new FloatingButtonController({
-      iconPath: resolveBuildAsset('icon.png'),
+      iconPath: fs.existsSync(resolveBuildAsset('icon-64.png'))
+        ? resolveBuildAsset('icon-64.png')
+        : resolveBuildAsset('icon.png'),
       preloadPath: path.join(__dirname, 'floatingPreload.js'),
       getInitialPosition: () => settings.floatingPosition,
       onSavePosition: (pos) => {
