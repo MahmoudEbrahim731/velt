@@ -1,0 +1,263 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self' 'unsafe-inline' data:; img-src 'self' data:;"
+    />
+    <title>Velt Screen OCR & QR</title>
+    <style>
+      * {
+        box-sizing: border-box;
+        margin: 0;
+        padding: 0;
+        user-select: none;
+      }
+
+      html,
+      body {
+        width: 100vw;
+        height: 100vh;
+        overflow: hidden;
+        background: transparent;
+        cursor: crosshair;
+        font-family: 'Segoe UI Variable', 'Segoe UI', system-ui, sans-serif;
+      }
+
+      #backdrop {
+        position: fixed;
+        inset: 0;
+        width: 100vw;
+        height: 100vh;
+        object-fit: fill;
+        pointer-events: none;
+      }
+
+      #overlay {
+        position: fixed;
+        inset: 0;
+        width: 100vw;
+        height: 100vh;
+      }
+
+      #hint {
+        position: fixed;
+        top: 18px;
+        left: 50%;
+        transform: translateX(-50%);
+        padding: 7px 14px;
+        border-radius: 999px;
+        background: rgba(18, 18, 20, 0.92);
+        border: 1px solid #2a2a2e;
+        color: #ececef;
+        font-size: 12px;
+        font-weight: 500;
+        box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+        pointer-events: none;
+      }
+
+      #dims {
+        position: fixed;
+        display: none;
+        padding: 3px 8px;
+        border-radius: 6px;
+        background: rgba(18, 18, 20, 0.94);
+        border: 1px solid rgba(59, 130, 246, 0.7);
+        color: #ececef;
+        font-family: ui-monospace, Consolas, monospace;
+        font-size: 11px;
+        pointer-events: none;
+      }
+    </style>
+  </head>
+  <body>
+    <img id="backdrop" alt="" />
+    <canvas id="overlay"></canvas>
+    <div id="hint">Drag to select OCR / QR region (AR + EN) · Esc to cancel</div>
+    <div id="dims"></div>
+
+    <script>
+      (function () {
+        const api = window.veltOcrOverlay;
+        const backdrop = document.getElementById('backdrop');
+        const canvas = document.getElementById('overlay');
+        const dims = document.getElementById('dims');
+        const ctx = canvas.getContext('2d');
+
+        let dragging = false;
+        let startX = 0;
+        let startY = 0;
+        let curX = 0;
+        let curY = 0;
+
+        function resizeCanvas() {
+          canvas.width = window.innerWidth;
+          canvas.height = window.innerHeight;
+          drawOverlay();
+        }
+
+        function drawOverlay() {
+          const w = canvas.width;
+          const h = canvas.height;
+          ctx.clearRect(0, 0, w, h);
+          ctx.fillStyle = 'rgba(0, 0, 0, 0.38)';
+          ctx.fillRect(0, 0, w, h);
+
+          if (!dragging) return;
+          const x = Math.min(startX, curX);
+          const y = Math.min(startY, curY);
+          const rw = Math.abs(curX - startX);
+          const rh = Math.abs(curY - startY);
+
+          if (rw > 1 && rh > 1) {
+            ctx.clearRect(x, y, rw, rh);
+            ctx.strokeStyle = '#3B82F6';
+            ctx.lineWidth = 2;
+            ctx.strokeRect(x + 1, y + 1, Math.max(0, rw - 2), Math.max(0, rh - 2));
+
+            dims.style.display = 'block';
+            dims.textContent = `${Math.round(rw)} × ${Math.round(rh)}`;
+            dims.style.left = `${Math.min(w - 100, Math.max(8, x))}px`;
+            dims.style.top = `${y > 30 ? y - 26 : y + rh + 6}px`;
+          }
+        }
+
+        function preprocessAndSubmit(x, y, rw, rh) {
+          if (!backdrop.naturalWidth || !backdrop.naturalHeight) {
+            api.cancel();
+            return;
+          }
+
+          const scaleX = backdrop.naturalWidth / window.innerWidth;
+          const scaleY = backdrop.naturalHeight / window.innerHeight;
+          const sx = Math.max(0, Math.round(x * scaleX));
+          const sy = Math.max(0, Math.round(y * scaleY));
+          const sw = Math.max(1, Math.round(rw * scaleX));
+          const sh = Math.max(1, Math.round(rh * scaleY));
+
+          // 1. Raw crop PNG for crisp offline QR detection
+          const rawCanvas = document.createElement('canvas');
+          rawCanvas.width = sw;
+          rawCanvas.height = sh;
+          const rawCtx = rawCanvas.getContext('2d');
+          rawCtx.drawImage(backdrop, sx, sy, sw, sh, 0, 0, sw, sh);
+
+          // 2. 2x upscale + grayscale + contrast/threshold boost for Tesseract OCR
+          const outW = sw * 2;
+          const outH = sh * 2;
+          const procCanvas = document.createElement('canvas');
+          procCanvas.width = outW;
+          procCanvas.height = outH;
+          const pCtx = procCanvas.getContext('2d', { willReadFrequently: true });
+          pCtx.imageSmoothingEnabled = true;
+          pCtx.imageSmoothingQuality = 'high';
+          pCtx.drawImage(backdrop, sx, sy, sw, sh, 0, 0, outW, outH);
+
+          const imgData = pCtx.getImageData(0, 0, outW, outH);
+          const data = imgData.data;
+          let lumSum = 0;
+          const pixelCount = outW * outH;
+          const grays = new Uint8Array(pixelCount);
+
+          for (let i = 0, p = 0; i < data.length; i += 4, p += 1) {
+            const lum = Math.round(0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2]);
+            grays[p] = lum;
+            lumSum += lum;
+          }
+
+          const isDarkBg = lumSum / Math.max(1, pixelCount) < 128;
+          const contrast = 1.48;
+
+          for (let i = 0, p = 0; i < data.length; i += 4, p += 1) {
+            let v = isDarkBg ? 255 - grays[p] : grays[p];
+            v = (v - 128) * contrast + 128;
+            if (v > 215) v = 255;
+            else if (v < 45) v = 0;
+            else v = Math.max(0, Math.min(255, Math.round(v)));
+
+            data[i] = v;
+            data[i + 1] = v;
+            data[i + 2] = v;
+            data[i + 3] = 255;
+          }
+
+          pCtx.putImageData(imgData, 0, 0);
+
+          Promise.all([
+            new Promise((resolve) => procCanvas.toBlob(resolve, 'image/png')),
+            new Promise((resolve) => rawCanvas.toBlob(resolve, 'image/png')),
+          ]).then(async ([ocrBlob, rawBlob]) => {
+            if (!ocrBlob || !rawBlob) {
+              api.cancel();
+              return;
+            }
+            const [ocrBuf, rawBuf] = await Promise.all([
+              ocrBlob.arrayBuffer(),
+              rawBlob.arrayBuffer(),
+            ]);
+            api.submitCrop({
+              ocrPngBytes: new Uint8Array(ocrBuf),
+              rawPngBytes: new Uint8Array(rawBuf),
+            });
+          });
+        }
+
+        window.addEventListener('resize', resizeCanvas);
+        resizeCanvas();
+
+        if (api && api.onCaptureReady) {
+          api.onCaptureReady((dataUrl) => {
+            backdrop.src = dataUrl;
+          });
+        }
+
+        window.addEventListener('keydown', (e) => {
+          if (e.key === 'Escape') {
+            e.preventDefault();
+            api.cancel();
+          }
+        });
+
+        canvas.addEventListener('contextmenu', (e) => {
+          e.preventDefault();
+          api.cancel();
+        });
+
+        canvas.addEventListener('mousedown', (e) => {
+          if (e.button !== 0) return;
+          dragging = true;
+          startX = e.clientX;
+          startY = e.clientY;
+          curX = e.clientX;
+          curY = e.clientY;
+          drawOverlay();
+        });
+
+        window.addEventListener('mousemove', (e) => {
+          if (!dragging) return;
+          curX = e.clientX;
+          curY = e.clientY;
+          drawOverlay();
+        });
+
+        window.addEventListener('mouseup', (e) => {
+          if (e.button !== 0 || !dragging) return;
+          dragging = false;
+          const x = Math.min(startX, e.clientX);
+          const y = Math.min(startY, e.clientY);
+          const rw = Math.abs(e.clientX - startX);
+          const rh = Math.abs(e.clientY - startY);
+
+          if (rw < 8 || rh < 8) {
+            api.cancel();
+            return;
+          }
+
+          dims.style.display = 'none';
+          preprocessAndSubmit(x, y, rw, rh);
+        });
+      })();
+    </script>
+  </body>
+</html>

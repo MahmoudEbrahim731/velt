@@ -1,0 +1,219 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self' 'unsafe-inline' data:; img-src 'self' data:;"
+    />
+    <title>Velt Screen Color Picker</title>
+    <style>
+      * {
+        box-sizing: border-box;
+        margin: 0;
+        padding: 0;
+        user-select: none;
+      }
+
+      html,
+      body {
+        width: 100vw;
+        height: 100vh;
+        overflow: hidden;
+        background: transparent;
+        cursor: crosshair;
+        font-family: 'Segoe UI Variable', 'Segoe UI', system-ui, sans-serif;
+      }
+
+      #backdrop {
+        position: fixed;
+        inset: 0;
+        width: 100vw;
+        height: 100vh;
+        object-fit: fill;
+      }
+
+      #hint {
+        position: fixed;
+        top: 18px;
+        left: 50%;
+        transform: translateX(-50%);
+        padding: 7px 14px;
+        border-radius: 999px;
+        background: rgba(18, 18, 20, 0.92);
+        border: 1px solid #2a2a2e;
+        color: #ececef;
+        font-size: 12px;
+        font-weight: 500;
+        box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+        pointer-events: none;
+      }
+
+      #loupe-wrap {
+        position: fixed;
+        display: none;
+        flex-direction: column;
+        align-items: center;
+        gap: 6px;
+        pointer-events: none;
+        z-index: 20;
+      }
+
+      #loupe-ring {
+        width: 112px;
+        height: 112px;
+        border-radius: 999px;
+        overflow: hidden;
+        border: 2px solid #ececef;
+        box-shadow: 0 10px 28px rgba(0, 0, 0, 0.55);
+        background: #121214;
+        position: relative;
+      }
+
+      #loupe {
+        width: 108px;
+        height: 108px;
+        display: block;
+      }
+
+      #loupe-crosshair {
+        position: absolute;
+        left: 50%;
+        top: 50%;
+        width: 10px;
+        height: 10px;
+        transform: translate(-50%, -50%);
+        border: 1.5px solid #ffffff;
+        box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.7);
+      }
+
+      #readout {
+        display: inline-flex;
+        align-items: center;
+        gap: 7px;
+        padding: 4px 10px;
+        border-radius: 999px;
+        background: rgba(18, 18, 20, 0.94);
+        border: 1px solid #2a2a2e;
+        color: #ececef;
+        font-family: ui-monospace, Consolas, monospace;
+        font-size: 11px;
+        font-weight: 600;
+        white-space: nowrap;
+        box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
+      }
+
+      #swatch {
+        width: 12px;
+        height: 12px;
+        border-radius: 3px;
+        border: 1px solid rgba(255, 255, 255, 0.3);
+        flex-shrink: 0;
+      }
+    </style>
+  </head>
+  <body>
+    <canvas id="backdrop"></canvas>
+    <div id="hint">Click any pixel to copy #HEX · Esc to cancel</div>
+
+    <div id="loupe-wrap">
+      <div id="loupe-ring">
+        <canvas id="loupe" width="108" height="108"></canvas>
+        <div id="loupe-crosshair"></div>
+      </div>
+      <div id="readout">
+        <span id="swatch"></span>
+        <span id="hex-text">#000000</span>
+        <span id="rgb-text" style="color: #8e8e93; font-weight: 500">0, 0, 0</span>
+      </div>
+    </div>
+
+    <script>
+      (function () {
+        const api = window.veltColorPicker;
+        const backdrop = document.getElementById('backdrop');
+        const bCtx = backdrop.getContext('2d', { willReadFrequently: true });
+        const loupeWrap = document.getElementById('loupe-wrap');
+        const loupe = document.getElementById('loupe');
+        const lCtx = loupe.getContext('2d');
+        const swatch = document.getElementById('swatch');
+        const hexText = document.getElementById('hex-text');
+        const rgbText = document.getElementById('rgb-text');
+
+        let ready = false;
+        let currentHex = '#000000';
+
+        function toHex(n) {
+          return n.toString(16).padStart(2, '0').toUpperCase();
+        }
+
+        function sampleAt(clientX, clientY) {
+          if (!ready) return;
+          const scaleX = backdrop.width / window.innerWidth;
+          const scaleY = backdrop.height / window.innerHeight;
+          const px = Math.max(0, Math.min(backdrop.width - 1, Math.round(clientX * scaleX)));
+          const py = Math.max(0, Math.min(backdrop.height - 1, Math.round(clientY * scaleY)));
+
+          const pixel = bCtx.getImageData(px, py, 1, 1).data;
+          const r = pixel[0];
+          const g = pixel[1];
+          const b = pixel[2];
+          currentHex = `#${toHex(r)}${toHex(g)}${toHex(b)}`;
+
+          swatch.style.backgroundColor = currentHex;
+          hexText.textContent = currentHex;
+          rgbText.textContent = `${r}, ${g}, ${b}`;
+
+          // Render 11x11 pixel grid magnified into 108x108 loupe
+          lCtx.imageSmoothingEnabled = false;
+          lCtx.clearRect(0, 0, 108, 108);
+          lCtx.drawImage(backdrop, px - 5, py - 5, 11, 11, 0, 0, 108, 108);
+
+          loupeWrap.style.display = 'flex';
+          const offsetX = clientX + 140 > window.innerWidth ? clientX - 134 : clientX + 20;
+          const offsetY = clientY + 165 > window.innerHeight ? clientY - 155 : clientY + 20;
+          loupeWrap.style.left = `${Math.max(8, offsetX)}px`;
+          loupeWrap.style.top = `${Math.max(8, offsetY)}px`;
+        }
+
+        if (api && api.onCaptureReady) {
+          api.onCaptureReady((dataUrl) => {
+            const img = new Image();
+            img.onload = () => {
+              backdrop.width = img.naturalWidth;
+              backdrop.height = img.naturalHeight;
+              bCtx.drawImage(img, 0, 0);
+              ready = true;
+            };
+            img.src = dataUrl;
+          });
+        }
+
+        window.addEventListener('mousemove', (e) => {
+          sampleAt(e.clientX, e.clientY);
+        });
+
+        window.addEventListener('mousedown', (e) => {
+          if (e.button === 0 && ready) {
+            sampleAt(e.clientX, e.clientY);
+            api.submitColor(currentHex);
+          } else if (e.button === 2) {
+            api.cancel();
+          }
+        });
+
+        window.addEventListener('contextmenu', (e) => {
+          e.preventDefault();
+          api.cancel();
+        });
+
+        window.addEventListener('keydown', (e) => {
+          if (e.key === 'Escape') {
+            e.preventDefault();
+            api.cancel();
+          }
+        });
+      })();
+    </script>
+  </body>
+</html>

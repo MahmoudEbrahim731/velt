@@ -1,0 +1,104 @@
+{
+  "name": "velt",
+  "version": "1.2.0",
+  "description": "Velt — Local-first Windows clipboard manager with offline AR/EN OCR, auto-paste, and floating launcher",
+  "main": "dist-main/main/main.js",
+  "author": "Velt",
+  "license": "MIT",
+  "private": true,
+  "scripts": {
+    "icons": "node scripts/build-icons.mjs",
+    "dev": "node scripts/dev.mjs",
+    "build:main": "tsc -p tsconfig.main.json && node scripts/copy-assets.mjs",
+    "build:renderer": "vite build",
+    "build": "node scripts/build-icons.mjs && npm run build:main && npm run build:renderer",
+    "typecheck": "tsc --noEmit",
+    "dist": "npm run build && electron-builder --win nsis --publish never"
+  },
+  "dependencies": {
+    "electron-updater": "^6.8.11",
+    "highlight.js": "^11.12.0",
+    "jsqr": "^1.4.0",
+    "koffi": "^2.15.0",
+    "lucide-react": "^0.511.0",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0",
+    "tesseract.js": "^7.0.0",
+    "write-excel-file": "^4.1.1"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.0",
+    "@types/react": "^19.1.2",
+    "@types/react-dom": "^19.1.2",
+    "@vitejs/plugin-react": "^4.4.1",
+    "autoprefixer": "^10.4.21",
+    "electron": "^35.2.0",
+    "electron-builder": "^26.0.12",
+    "postcss": "^8.5.3",
+    "tailwindcss": "^3.4.17",
+    "typescript": "^5.8.3",
+    "vite": "^6.3.5"
+  },
+  "build": {
+    "appId": "com.velt.clipboard",
+    "productName": "Velt",
+    "asar": true,
+    "compression": "maximum",
+    "electronLanguages": [
+      "en-US",
+      "ar"
+    ],
+    "asarUnpack": [
+      "node_modules/koffi/**",
+      "node_modules/tesseract.js/**",
+      "node_modules/tesseract.js-core/**"
+    ],
+    "directories": {
+      "output": "release",
+      "buildResources": "build"
+    },
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "MahmoudEbrahim731",
+        "repo": "velt"
+      }
+    ],
+    "files": [
+      "dist/**/*",
+      "dist-main/**/*",
+      "build/**/*",
+      "!node_modules/*/{CHANGELOG.md,README.md,README,readme.md,readme}",
+      "!node_modules/koffi/build/koffi/{darwin_*,freebsd_*,linux_*,musl_*,openbsd_*,win32_ia32,win32_arm64}/**"
+    ],
+    "extraResources": [
+      {
+        "from": "resources/tessdata",
+        "to": "tessdata",
+        "filter": [
+          "*.traineddata"
+        ]
+      }
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon.ico"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowElevation": true,
+      "allowToChangeInstallationDirectory": true,
+      "deleteAppDataOnUninstall": false,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true
+    }
+  }
+}

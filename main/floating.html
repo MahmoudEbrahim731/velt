@@ -1,0 +1,174 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self' 'unsafe-inline' data:; img-src 'self' data: file:;"
+    />
+    <title>Velt Floating Launcher</title>
+    <style>
+      * {
+        box-sizing: border-box;
+        margin: 0;
+        padding: 0;
+        user-select: none;
+        -webkit-user-select: none;
+      }
+
+      html,
+      body {
+        width: 44px;
+        height: 44px;
+        background: transparent !important;
+        margin: 0;
+        padding: 0;
+        overflow: hidden;
+        border: none;
+        outline: none;
+      }
+
+      .launcher {
+        width: 44px;
+        height: 44px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        background: transparent;
+        cursor: grab;
+        opacity: 0.45;
+        transition: opacity 150ms ease, transform 150ms ease;
+      }
+
+      .launcher:hover,
+      .launcher.is-dragging {
+        opacity: 1;
+      }
+
+      .launcher.is-dragging {
+        cursor: grabbing;
+        transform: scale(0.96);
+      }
+
+      .badge {
+        width: 38px;
+        height: 38px;
+        border-radius: 13px;
+        background: #141418;
+        border: 1px solid rgba(255, 255, 255, 0.14);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        position: relative;
+        overflow: hidden;
+      }
+
+      .badge img {
+        width: 28px;
+        height: 28px;
+        object-fit: contain;
+        border-radius: 7px;
+        pointer-events: none;
+      }
+
+      .paused-dot {
+        position: absolute;
+        top: 3px;
+        right: 3px;
+        width: 7px;
+        height: 7px;
+        border-radius: 999px;
+        background: #f59e0b;
+        border: 1.5px solid #141418;
+        display: none;
+      }
+
+      body.is-paused .paused-dot {
+        display: block;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="btn" class="launcher" title="Velt — Click to open, drag to snap, right-click for menu">
+      <div class="badge">
+        <img id="icon" alt="Velt" />
+        <span class="paused-dot"></span>
+      </div>
+    </div>
+    <script>
+      (function () {
+        const api = window.veltFloating;
+        const btn = document.getElementById('btn');
+        const icon = document.getElementById('icon');
+
+        if (api && api.iconDataUrl) {
+          icon.src = api.iconDataUrl;
+        }
+
+        let pointerDown = false;
+        let dragging = false;
+        let startScreenX = 0;
+        let startScreenY = 0;
+        let lastScreenX = 0;
+        let lastScreenY = 0;
+
+        btn.addEventListener('mousedown', (e) => {
+          if (e.button !== 0) return;
+          pointerDown = true;
+          dragging = false;
+          startScreenX = e.screenX;
+          startScreenY = e.screenY;
+          lastScreenX = e.screenX;
+          lastScreenY = e.screenY;
+        });
+
+        window.addEventListener('mousemove', (e) => {
+          if (!pointerDown) return;
+          const dist = Math.hypot(e.screenX - startScreenX, e.screenY - startScreenY);
+          if (!dragging && dist >= 5) {
+            dragging = true;
+            btn.classList.add('is-dragging');
+          }
+          if (dragging && api) {
+            const dx = e.screenX - lastScreenX;
+            const dy = e.screenY - lastScreenY;
+            if (dx !== 0 || dy !== 0) {
+              api.moveBy(dx, dy);
+              lastScreenX = e.screenX;
+              lastScreenY = e.screenY;
+            }
+          }
+        });
+
+        function finishPointer(e) {
+          if (!pointerDown) return;
+          if (e && e.button !== undefined && e.button !== 0) return;
+          pointerDown = false;
+          btn.classList.remove('is-dragging');
+          if (dragging) {
+            dragging = false;
+            if (api) api.commitPosition();
+          } else if (api) {
+            api.toggleMain();
+          }
+        }
+
+        window.addEventListener('mouseup', finishPointer);
+
+        btn.addEventListener('contextmenu', (e) => {
+          e.preventDefault();
+          pointerDown = false;
+          dragging = false;
+          btn.classList.remove('is-dragging');
+          if (api) api.showContextMenu();
+        });
+
+        if (api && api.onPausedChange) {
+          api.onPausedChange((paused) => {
+            document.body.classList.toggle('is-paused', Boolean(paused));
+          });
+        }
+      })();
+    </script>
+  </body>
+</html>

@@ -1,0 +1,15 @@
+# Dependencies
+node_modules/
+
+# Build & Release Outputs
+dist/
+dist-main/
+release/
+
+# Logs & Temporary Files
+*.log
+.electron-err*
+.electron-out*
+*.tmp
+.DS_Store
+Thumbs.db

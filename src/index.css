@@ -1,0 +1,198 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    color-scheme: light;
+  }
+
+  html.dark {
+    color-scheme: dark;
+  }
+
+  html,
+  body,
+  #root {
+    height: 100%;
+    overflow: hidden;
+  }
+
+  @media (pointer: fine) {
+    html {
+      overscroll-behavior: none;
+    }
+  }
+}
+
+.drag-region {
+  -webkit-app-region: drag;
+}
+
+.no-drag {
+  -webkit-app-region: no-drag;
+}
+
+.clipboard-row {
+  content-visibility: auto;
+  contain-intrinsic-size: 60px;
+}
+
+/* Ultra-thin scrollbars that blend into canvas and appear subtly on hover */
+.velt-scroll::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+
+.velt-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.velt-scroll::-webkit-scrollbar-thumb {
+  background: transparent;
+  border-radius: 999px;
+}
+
+.velt-scroll:hover::-webkit-scrollbar-thumb {
+  background: rgba(142, 142, 147, 0.28);
+}
+
+.velt-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(142, 142, 147, 0.5);
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+input[type='search']::-webkit-search-cancel-button {
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+.tab-scroll-mask {
+  -webkit-mask-image: linear-gradient(to right, #000 0%, #000 calc(100% - 14px), transparent 100%);
+  mask-image: linear-gradient(to right, #000 0%, #000 calc(100% - 14px), transparent 100%);
+}
+
+/* Hardware-accelerated popover/modal entrance (transform + opacity only) */
+@keyframes velt-pop-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.velt-pop-in {
+  animation: velt-pop-in 130ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+.velt-motion {
+  transition-property: transform, opacity, background-color, border-color, color;
+  transition-duration: 130ms;
+  transition-timing-function: cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+/* Checkerboard background for transparent PNG previews */
+.alpha-grid {
+  background-color: #f3f4f6;
+  background-image:
+    linear-gradient(45deg, #e6e8ec 25%, transparent 25%),
+    linear-gradient(-45deg, #e6e8ec 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, #e6e8ec 75%),
+    linear-gradient(-45deg, transparent 75%, #e6e8ec 75%);
+  background-size: 16px 16px;
+  background-position: 0 0, 0 8px, 8px -8px, -8px 0;
+}
+
+html.dark .alpha-grid {
+  background-color: #151820;
+  background-image:
+    linear-gradient(45deg, #1c202a 25%, transparent 25%),
+    linear-gradient(-45deg, #1c202a 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, #1c202a 75%),
+    linear-gradient(-45deg, transparent 75%, #1c202a 75%);
+  background-size: 16px 16px;
+  background-position: 0 0, 0 8px, 8px -8px, -8px 0;
+}
+
+/* Lightweight calm IDE syntax highlighting tokens (Dark + Light parity) */
+.velt-hljs .hljs-comment,
+.velt-hljs .hljs-quote {
+  color: #6b7280;
+  font-style: italic;
+}
+
+html.dark .velt-hljs .hljs-comment,
+html.dark .velt-hljs .hljs-quote {
+  color: #71717a;
+}
+
+.velt-hljs .hljs-keyword,
+.velt-hljs .hljs-selector-tag,
+.velt-hljs .hljs-built_in {
+  color: #435EB5;
+}
+
+html.dark .velt-hljs .hljs-keyword,
+html.dark .velt-hljs .hljs-selector-tag,
+html.dark .velt-hljs .hljs-built_in {
+  color: #7A93E6;
+}
+
+.velt-hljs .hljs-string,
+.velt-hljs .hljs-attr,
+.velt-hljs .hljs-template-tag {
+  color: #059669;
+}
+
+html.dark .velt-hljs .hljs-string,
+html.dark .velt-hljs .hljs-attr,
+html.dark .velt-hljs .hljs-template-tag {
+  color: #34d399;
+}
+
+.velt-hljs .hljs-number,
+.velt-hljs .hljs-literal,
+.velt-hljs .hljs-variable {
+  color: #d97706;
+}
+
+html.dark .velt-hljs .hljs-number,
+html.dark .velt-hljs .hljs-literal,
+html.dark .velt-hljs .hljs-variable {
+  color: #fbbf24;
+}
+
+.velt-hljs .hljs-title,
+.velt-hljs .hljs-section,
+.velt-hljs .hljs-name,
+.velt-hljs .hljs-type {
+  color: #0284c7;
+}
+
+html.dark .velt-hljs .hljs-title,
+html.dark .velt-hljs .hljs-section,
+html.dark .velt-hljs .hljs-name,
+html.dark .velt-hljs .hljs-type {
+  color: #38bdf8;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self' 'unsafe-inline' data:;"
+    />
+    <title>Velt HUD</title>
+    <style>
+      * {
+        box-sizing: border-box;
+        margin: 0;
+        padding: 0;
+        user-select: none;
+      }
+
+      html,
+      body {
+        width: 300px;
+        height: 46px;
+        overflow: hidden;
+        background: transparent;
+        font-family: 'Segoe UI Variable', 'Segoe UI', system-ui, sans-serif;
+      }
+
+      .wrap {
+        width: 300px;
+        height: 46px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 3px;
+      }
+
+      .pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        max-width: 290px;
+        padding: 7px 14px;
+        border-radius: 999px;
+        background: #1a1a1e;
+        border: 1px solid #2a2a2e;
+        box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+        color: #ececef;
+        font-size: 12px;
+        font-weight: 500;
+        letter-spacing: -0.01em;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+
+      .dot {
+        width: 7px;
+        height: 7px;
+        border-radius: 999px;
+        flex-shrink: 0;
+        background: #3b82f6;
+      }
+
+      .pill[data-tone='success'] .dot {
+        background: #10b981;
+      }
+
+      .pill[data-tone='warning'] .dot {
+        background: #f59e0b;
+      }
+
+      .text {
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="wrap">
+      <div id="pill" class="pill" data-tone="info">
+        <span class="dot"></span>
+        <span id="msg" class="text">Velt</span>
+      </div>
+    </div>
+    <script>
+      (function () {
+        const pill = document.getElementById('pill');
+        const msg = document.getElementById('msg');
+        if (window.veltHud && window.veltHud.onMessage) {
+          window.veltHud.onMessage((payload) => {
+            pill.setAttribute('data-tone', payload.tone || 'info');
+            msg.textContent = payload.message || '';
+          });
+        }
+      })();
+    </script>
+  </body>
+</html>
